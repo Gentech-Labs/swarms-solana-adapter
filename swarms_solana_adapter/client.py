@@ -147,11 +147,10 @@ class AgentEscrowClient:
         config_data = await self.rpc.get_account_info(config)
         if config_data.value is None:
             raise RuntimeError("EscrowConfig not initialized")
-        # EscrowConfig layout: admin(32) + ai_validator(32) + usdc_mint(32) + count(8) + bump(1)
+        # Read current escrow count from config account with safe deserialization
         raw = config_data.value.data
-        # Skip Anchor discriminator (8) + admin + ai_validator + usdc_mint = 104
-        offset = 8 + 32 + 32 + 32
-        escrow_count = int.from_bytes(raw[offset : offset + 8], "little")
+        parsed = self._deserialize_config(raw)
+        escrow_count = parsed["escrow_count"]
         escrow_id = escrow_count
 
         escrow, _ = self.escrow_pda(escrow_id)
@@ -305,10 +304,22 @@ class AgentEscrowClient:
     # ─── Helpers ────────────────────────────────────────────────────
 
     @staticmethod
+    def _deserialize_config(data: bytes) -> dict[str, Any]:
+        """Parse EscrowConfig account data with bounds checks."""
+        MIN_LEN = 113
+        if len(data) < MIN_LEN:
+            raise ValueError(
+                f"EscrowConfig data too short: {len(data)} bytes (need {MIN_LEN})"
+            )
+        offset = 104  # After discriminator(8)+admin(32)+ai_validator(32)+usdc_mint(32)
+        escrow_count = int.from_bytes(data[offset : offset + 8], "little")
+        bump = data[offset + 8] if len(data) > offset + 8 else 0
+        return {"escrow_count": escrow_count, "bump": bump, "data_length": len(data)}
+
+    @staticmethod
     def _derive_ata(owner: Pubkey, mint: Pubkey) -> Pubkey:
         """Derive Associated Token Account address."""
         from spl.token.instructions import get_associated_token_address
-
         return get_associated_token_address(owner, mint)
 
     async def close(self):
